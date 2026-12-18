@@ -38,6 +38,7 @@ class Head:
     caps: bool = False
     shade: str = ""                 # paragraph fill, for reversed headings
     top: int = 0                    # top border weight, eighths of a point
+    top_color: str = ""
     bottom: int = 0
     bottom_color: str = ""
     before: int = 280
@@ -67,8 +68,8 @@ class Theme:
     justify: bool
     numbered: bool
     number_hang: bool               # hanging indent under the heading number
-    title_kind: str                 # band | rule | open | reverse | plain
-    table_kind: str                 # grid | hairline | open | dark | wiki
+    title_kind: str                 # band | rule | open | reverse | plain | editorial
+    table_kind: str                 # grid | hairline | open | dark | wiki | editorial
     code_bg: str
     code_fg: str
     margin_x: int
@@ -77,10 +78,23 @@ class Theme:
     heads: list = field(default_factory=list)
     code_kind: str = "bar"          # bar: accent rule on the left | box: hairline frame
     code_colors: dict = field(default_factory=dict)     # overrides code_palette roles
+    cols: int = 1
+    col_space: int = 708
+    col_sep: bool = False
+    body_indent: int = 0            # first-line indent for consecutive body paragraphs
+    header_kind: str = "report"     # report | editorial
+    callout_kind: str = "bar"       # bar | frame
+    number_kind: str = "decimal"    # decimal | editorial
+    numbered_levels: int = 3
+    font_fallbacks: dict = field(default_factory=dict)  # {font_name: alt_name} for fontTable.xml
 
     @property
     def text_w(self):
         return PAGE_W - 2 * self.margin_x
+
+    @property
+    def col_w(self):
+        return (self.text_w - self.col_space) // self.cols if self.cols > 1 else self.text_w
 
 # ---------------------------------------------------------------- xml helpers
 # Word reads property elements in schema order, one per kind. Every helper below writes
@@ -88,10 +102,13 @@ class Theme:
 EDGES = ("top", "left", "bottom", "right", "insideH", "insideV")
 
 def font(name, size=None, color=None, bold=False, italic=False,
-         caps=False, shade=None, vert=None, track=None, underline=False, literal=False):
+         caps=False, shade=None, vert=None, track=None, underline=False, literal=False,
+         unbold=False, unitalic=False):
     p = [f'<w:rFonts w:ascii="{name}" w:hAnsi="{name}" w:cs="{name}"/>']
     if bold:      p.append("<w:b/>")
+    elif unbold:  p.append('<w:b w:val="0"/><w:bCs w:val="0"/>')
     if italic:    p.append("<w:i/>")
+    elif unitalic: p.append('<w:i w:val="0"/><w:iCs w:val="0"/>')
     if caps:      p.append("<w:smallCaps/>")
     if literal:   p.append("<w:noProof/>")
     if color:     p.append(f'<w:color w:val="{color}"/>')
@@ -120,6 +137,9 @@ def inset(space, sz):
 BAR = inset(8, 18)                        # an accent bar on the left edge
 PAD = inset(8, 2)                         # a padding border from pad()
 HAIR = inset(8, 4)                        # a visible hairline
+FRAME = inset(8, 6)                       # a 0.75 pt editorial rule box
+EDITORIAL_HDR_SIZE = 17                   # 8.5 pt italic running title
+EDITORIAL_PG_SIZE = 19                    # 9.5 pt upright pine-green page numeral
 
 def pad(color, x=8, y=5):
     """Four same-colour borders: Word has no padding, so borders provide it."""
@@ -127,8 +147,9 @@ def pad(color, x=8, y=5):
                    for e in EDGES[:4])
 
 def para(before=None, after=None, line=240, ind=None, hanging=None, right=None,
-         borders="", shade=None, keep_next=False, keep_lines=False, numid=None, ilvl=0,
-         contextual=False, tabs="", jc=None, wrap=True, hyphenate=True):
+         first_line=None, borders="", shade=None, keep_next=False, keep_lines=False,
+         numid=None, ilvl=0, contextual=False, tabs="", jc=None, wrap=True,
+         hyphenate=True):
     p = []
     if keep_next:  p.append("<w:keepNext/>")
     if keep_lines: p.append("<w:keepLines/>")
@@ -144,11 +165,12 @@ def para(before=None, after=None, line=240, ind=None, hanging=None, right=None,
     if after is not None:  sp.append(f'w:after="{after}"')
     if line:               sp.append(f'w:line="{line}" w:lineRule="auto"')
     if sp: p.append(f'<w:spacing {" ".join(sp)}/>')
-    if ind is not None or hanging is not None or right is not None:
+    if ind is not None or hanging is not None or right is not None or first_line is not None:
         a = []
-        if ind is not None:     a.append(f'w:left="{ind}"')
-        if right is not None:   a.append(f'w:right="{right}"')
-        if hanging is not None: a.append(f'w:hanging="{hanging}"')
+        if ind is not None:        a.append(f'w:left="{ind}"')
+        if right is not None:      a.append(f'w:right="{right}"')
+        if hanging is not None:    a.append(f'w:hanging="{hanging}"')
+        if first_line is not None: a.append(f'w:firstLine="{first_line}"')
         p.append(f'<w:ind {" ".join(a)}/>')
     if contextual: p.append("<w:contextualSpacing/>")
     if jc: p.append(f'<w:jc w:val="{jc}"/>')
@@ -184,6 +206,9 @@ def title_block(t):
     elif t.title_kind == "rule":
         skin = dict(borders="")
         title_c, sub_c, meta_c, name_c = t.accent, t.muted, t.muted, t.ink
+    elif t.title_kind == "editorial":
+        skin = dict(borders="")
+        title_c, sub_c, meta_c, name_c = t.ink, t.accent, t.muted, t.ink
     else:                                        # open, plain
         skin = dict(borders="")
         title_c, sub_c, meta_c, name_c = t.ink, t.muted, t.muted, t.ink
@@ -195,26 +220,34 @@ def title_block(t):
         title_rule = border("top", t.accent, sz=24, space=10)
     elif t.title_kind == "plain":
         title_rule = border("bottom", t.rule, space=4)
+    elif t.title_kind == "editorial":
+        title_rule = border("bottom", t.rule, sz=12, space=8, style="thickThinSmallGap")
+    title_line = 252 if t.title_kind == "editorial" else 240
+    sub_size = 22 if t.title_kind == "editorial" else 24
+    date_rule = border("bottom", t.hair, space=8) if t.title_kind == "editorial" else ""
     s = [style("Title", "Title", nxt="Subtitle", link="TitleChar",
-               ppr=para(before=0, after=60, keep_next=True, **box, hyphenate=False,
+               ppr=para(before=0, after=120 if t.title_kind == "editorial" else 60,
+                        line=title_line, keep_next=True, **box, hyphenate=False,
                         borders=skin_edges + title_rule),
                rpr=font(t.display, t.title_size, title_c,
-                        bold=t.title_kind not in ("open", "plain"))),
+                        bold=t.title_kind not in ("open", "plain", "editorial"))),
          style("TitleChar", "Title Char", kind="character", based="DefaultParagraphFont",
                quick=False, rpr=font(t.display, t.title_size, title_c)),
          style("Subtitle", "Subtitle", nxt="Author", link="SubtitleChar",
-               ppr=para(before=0, after=160, keep_next=True, **box, hyphenate=False,
-                        borders=skin_edges),
-               rpr=font(t.sans, 24, sub_c, italic=t.title_kind == "rule")),
+               ppr=para(before=0, after=140 if t.title_kind == "editorial" else 160,
+                        keep_next=True, **box, hyphenate=False, borders=skin_edges),
+               rpr=font(t.sans, sub_size, sub_c,
+                        italic=t.title_kind in ("rule", "editorial"))),
          style("SubtitleChar", "Subtitle Char", kind="character",
-               based="DefaultParagraphFont", quick=False, rpr=font(t.sans, 24, sub_c)),
+               based="DefaultParagraphFont", quick=False, rpr=font(t.sans, sub_size, sub_c)),
          style("Author", "Author", nxt="Date",
                ppr=para(before=0, after=0, keep_next=True, **box,
                         borders=skin_edges + (border("top", t.rule, space=6)
                                               if t.title_kind in ("rule", "open") else "")),
                rpr=font(t.sans, 18, name_c, bold=True)),
          style("Date", "Date", nxt="BodyText",
-               ppr=para(before=0, after=280, **box, borders=skin_edges),
+               ppr=para(before=0, after=180 if t.title_kind == "editorial" else 280,
+                        **box, borders=skin_edges + date_rule),
                rpr=font(t.sans, 18, meta_c))]
     return "".join(s)
 
@@ -223,10 +256,10 @@ def heading_styles(t):
     for i, h in enumerate(t.heads, start=1):
         bdr = pad(h.shade) if h.shade else ""
         if h.top:
-            bdr += border("top", t.accent, sz=h.top, space=6)
+            bdr += border("top", h.top_color or t.accent, sz=h.top, space=6)
         if h.bottom:
             bdr += border("bottom", h.bottom_color or t.accent, sz=h.bottom, space=3)
-        numbered = t.numbered and i <= NUMBERED_LEVELS
+        numbered = t.numbered and i <= t.numbered_levels
         shift = PAD if h.shade else 0
         stop = number_stop(t, i)
         # A shaded bar moves the number in by its padding, never the text after it.
@@ -255,9 +288,18 @@ def heading_styles(t):
     return "".join(s)
 
 def table_style(t):
-    cell = ('<w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>'
-            '<w:bottom w:w="60" w:type="dxa"/><w:right w:w="108" w:type="dxa"/>'
-            "</w:tblCellMar>")
+    if t.table_kind == "editorial" and t.cols > 1:
+        cell = ('<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="36" w:type="dxa"/>'
+                '<w:bottom w:w="50" w:type="dxa"/><w:right w:w="36" w:type="dxa"/>'
+                "</w:tblCellMar>")
+        tbl_sz = t.body_size - 5
+        head_sz = t.body_size - 6
+    else:
+        cell = ('<w:tblCellMar><w:top w:w="60" w:type="dxa"/><w:left w:w="108" w:type="dxa"/>'
+                '<w:bottom w:w="60" w:type="dxa"/><w:right w:w="108" w:type="dxa"/>'
+                "</w:tblCellMar>")
+        tbl_sz = t.body_size - 2
+        head_sz = t.body_size - 3 if t.table_kind == "editorial" else tbl_sz
     if t.table_kind == "grid":
         borders = (border("top", t.accent, sz=12) + border("bottom", t.accent, sz=12) +
                    border("left", t.hair) + border("right", t.hair) +
@@ -286,6 +328,13 @@ def table_style(t):
         head = (f'<w:rPr>{font(t.sans, t.body_size - 2, t.ink, bold=True)}</w:rPr>'
                 f'<w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="{t.band}"/></w:tcPr>')
         banding = ""
+    elif t.table_kind == "editorial":
+        borders = (border("top", t.rule, sz=12) + border("bottom", t.rule, sz=12) +
+                   border("insideH", t.hair))
+        head = (f'<w:rPr>{font(t.sans, head_sz, t.accent_dark, bold=True)}</w:rPr>'
+                f'<w:tcPr><w:tcBorders>{border("bottom", t.rule, sz=6)}</w:tcBorders>'
+                f'<w:shd w:val="clear" w:color="auto" w:fill="{t.soft}"/></w:tcPr>')
+        banding = ""
     else:                                        # dark header band
         borders = border("insideH", t.hair) + border("bottom", t.accent, sz=12)
         head = (f'<w:rPr>{font(t.sans, t.body_size - 3, "FFFFFF", bold=True)}</w:rPr>'
@@ -300,12 +349,12 @@ def table_style(t):
     total_rule = t.rule if t.table_kind == "wiki" else t.accent
     return ('<w:style w:type="table" w:styleId="Table"><w:name w:val="Table"/>'
             '<w:basedOn w:val="TableNormal"/><w:qFormat/>'
-            f'<w:pPr>{para(after=0, line=240)}</w:pPr>'
-            f'<w:rPr>{font(t.sans, t.body_size - 2, t.ink)}</w:rPr>'
+            f'<w:pPr>{para(after=0, line=240, hyphenate=t.table_kind != "editorial")}</w:pPr>'
+            f'<w:rPr>{font(t.sans, tbl_sz, t.ink)}</w:rPr>'
             f"<w:tblPr><w:tblBorders>{edges(borders)}</w:tblBorders>{cell}</w:tblPr>{body_fill}"
             f'<w:tblStylePr w:type="firstRow"><w:pPr><w:keepNext/></w:pPr>{head}'
             "</w:tblStylePr>" + band_pr +
-            f'<w:tblStylePr w:type="lastRow"><w:rPr>{font(t.sans, t.body_size - 2, t.ink, bold=True)}</w:rPr>'
+            f'<w:tblStylePr w:type="lastRow"><w:rPr>{font(t.sans, tbl_sz, t.ink, bold=True)}</w:rPr>'
             f'<w:tcPr><w:tcBorders>{border("top", total_rule, sz=12)}</w:tcBorders>'
             f'<w:shd w:val="clear" w:color="auto" w:fill="{t.soft}"/></w:tcPr>'
             "</w:tblStylePr></w:style>"
@@ -329,34 +378,44 @@ def styles_xml(t):
     add('<w:style w:type="character" w:default="1" w:styleId="DefaultParagraphFont">'
         '<w:name w:val="Default Paragraph Font"/></w:style>')
 
+    no_ind = 0 if t.body_indent else None
     add(style("BodyText", "Body Text", nxt="BodyText",
-              ppr=para(after=t.body_after, line=t.body_line, jc=jc)))
-    add(style("FirstParagraph", "First Paragraph", based="BodyText", nxt="BodyText"))
+              ppr=para(after=t.body_after, line=t.body_line, jc=jc,
+                       first_line=t.body_indent or None)))
+    add(style("FirstParagraph", "First Paragraph", based="BodyText", nxt="BodyText",
+              ppr=para(first_line=0) if t.body_indent else ""))
     add(style("Compact", "Compact", based="BodyText",
-              ppr=para(after=40, line=t.body_line, jc=None)))
+              ppr=para(after=40, line=t.body_line, jc=None, first_line=no_ind)))
 
     add(title_block(t))
     add(style("AbstractTitle", "Abstract Title", nxt="Abstract",
               ppr=para(before=240, after=60, keep_next=True),
               rpr=font(t.sans, t.body_size - 1, t.accent, bold=True, caps=True, track=20)))
     add(style("Abstract", "Abstract", based="BodyText", nxt="BodyText",
-              ppr=para(after=160, ind=int(0.5 * CM), line=t.body_line),
+              ppr=para(after=160, ind=int(0.5 * CM), line=t.body_line, first_line=no_ind),
               rpr=font(t.sans, t.body_size - 1, t.muted)))
 
     add(heading_styles(t))
 
-    quote_shade = t.band if t.table_kind in ("grid", "hairline") else None
-    add(style("BlockText", "Block Text", based="BodyText", nxt="BodyText",
-              ppr=para(before=160, after=160, ind=int(0.4 * CM), shade=quote_shade,
-                       line=t.body_line, jc=None,
-                       borders=border("left", t.accent, sz=18, space=8)),
-              rpr=font(t.sans, t.body_size + 1, t.accent_dark, italic=True)))
+    if t.callout_kind == "frame":
+        add(style("BlockText", "Block Text", based="BodyText", nxt="BodyText",
+                  ppr=para(before=140, after=140, ind=int(0.35 * CM), line=t.body_line,
+                           jc=None, first_line=no_ind,
+                           borders=border("left", t.accent, sz=12, space=8)),
+                  rpr=font(t.sans, t.body_size, t.accent_dark, italic=True)))
+    else:
+        quote_shade = t.band if t.table_kind in ("grid", "hairline") else None
+        add(style("BlockText", "Block Text", based="BodyText", nxt="BodyText",
+                  ppr=para(before=160, after=160, ind=int(0.4 * CM), shade=quote_shade,
+                           line=t.body_line, jc=None, first_line=no_ind,
+                           borders=border("left", t.accent, sz=18, space=8)),
+                  rpr=font(t.sans, t.body_size + 1, t.accent_dark, italic=True)))
     add(style("FootnoteBlockText", "Footnote Block Text", based="BlockText"))
     add(style("DefinitionTerm", "Definition Term", nxt="Definition",
               ppr=para(before=140, after=0, keep_next=True),
               rpr=font(t.sans, t.body_size, t.accent, bold=True)))
     add(style("Definition", "Definition", based="BodyText", nxt="BodyText",
-              ppr=para(after=100, ind=int(0.7 * CM), line=t.body_line,
+              ppr=para(after=100, ind=int(0.7 * CM), line=t.body_line, first_line=no_ind,
                        borders=border("bottom", t.hair, space=3))))
 
     # One caption face for tables and figures; only the spacing differs.
@@ -367,9 +426,9 @@ def styles_xml(t):
     add(style("ImageCaption", "Image Caption", based="Caption", nxt="BodyText",
               ppr=para(before=60, after=200)))
     add(style("Figure", "Figure", based="BodyText", nxt="ImageCaption",
-              ppr=para(before=140, after=60, keep_next=True, jc=None)))
+              ppr=para(before=140, after=60, keep_next=True, jc=None, first_line=no_ind)))
     add(style("CaptionedFigure", "Captioned Figure", based="BodyText", nxt="BodyText",
-              ppr=para(before=140, after=200, keep_next=True, jc=None)))
+              ppr=para(before=140, after=200, keep_next=True, jc=None, first_line=no_ind)))
 
     if t.code_kind == "box":
         code_border = "".join(border(e, t.hair, space=6 if e in ("top", "bottom") else 8)
@@ -380,12 +439,13 @@ def styles_xml(t):
         code_ind = BAR
     # Space outside the panel only: contextual spacing drops it between its own lines.
     code_gap = 160
+    code_sz = t.body_size - 5 if t.cols > 1 else t.body_size - 3
     add(style("SourceCode", "Source Code", nxt="BodyText", custom=True,
               ppr=para(before=code_gap, after=code_gap, line=240, shade=t.code_bg,
-                       wrap=False, hyphenate=False, borders=code_border, keep_lines=True,
-                       contextual=True,
+                       wrap=t.cols > 1, hyphenate=False, borders=code_border,
+                       keep_lines=True, contextual=True,
                        ind=code_ind, right=HAIR if t.code_kind == "box" else PAD),
-              rpr=font(t.mono, t.body_size - 3, t.code_fg, literal=True)))
+              rpr=font(t.mono, code_sz, t.code_fg, literal=True)))
     add(style("VerbatimChar", "Verbatim Char", kind="character",
               based="DefaultParagraphFont", custom=True,
               rpr=font(t.mono, t.body_size - 2, t.ink, shade=t.code_bg, literal=True)))
@@ -408,7 +468,7 @@ def styles_xml(t):
         for sid in ids:
             add(style(sid, sid, kind="character", based="DefaultParagraphFont",
                       quick=False, custom=True,
-                      rpr=font(t.mono, t.body_size - 3, color, bold=bold, italic=italic,
+                      rpr=font(t.mono, code_sz, color, bold=bold, italic=italic,
                                literal=True)))
 
     add(style("FootnoteText", "Footnote Text", nxt="FootnoteText",
@@ -423,13 +483,14 @@ def styles_xml(t):
     add(style("SectionNumber", "Section Number", kind="character",
               based="DefaultParagraphFont", quick=False))
     add(style("Bibliography", "Bibliography", based="BodyText",
-              ppr=para(after=100, ind=int(0.7 * CM), hanging=int(0.7 * CM))))
+              ppr=para(after=100, ind=int(0.7 * CM), hanging=int(0.7 * CM),
+                       first_line=no_ind)))
 
     add(style("TOCHeading", "TOC Heading", nxt="BodyText",
               ppr=para(before=240, after=120, keep_next=True,
                        borders=border("bottom", t.accent, sz=8, space=3)),
               rpr=font(t.display, t.body_size + 4, t.accent, bold=True, caps=True, track=24)))
-    dot = f'<w:tab w:val="right" w:leader="dot" w:pos="{t.text_w}"/>'
+    dot = f'<w:tab w:val="right" w:leader="dot" w:pos="{t.col_w}"/>'
     # Level 1 stands out by colour and space, not weight: a bold entry drew a bold
     # dot leader across the page.
     for n, (ind, col, before) in enumerate([(0, t.ink, 80), (int(0.6 * CM), t.muted, 0),
@@ -440,28 +501,61 @@ def styles_xml(t):
 
     tabs = (f'<w:tab w:val="center" w:pos="{t.text_w // 2}"/>'
             f'<w:tab w:val="right" w:pos="{t.text_w}"/>')
-    add(style("Header", "header", nxt="BodyText", quick=False,
-              ppr=para(after=0, tabs=tabs, borders=border("bottom", t.accent, sz=12, space=4)),
-              rpr=font(t.sans, t.body_size - 5, t.muted, track=14)))
-    add(style("Footer", "footer", nxt="BodyText", quick=False,
-              ppr=para(after=0, tabs=tabs, borders=border("top", t.accent, sz=12, space=4)),
-              rpr=font(t.sans, t.body_size - 5, t.muted, track=14)))
+    if t.header_kind == "editorial":
+        add(style("Header", "header", nxt="BodyText", quick=False,
+                  ppr=para(after=0, tabs=tabs,
+                           borders=border("bottom", t.rule, sz=4, space=4)),
+                  rpr=font(t.sans, EDITORIAL_HDR_SIZE, t.ink, italic=True)))
+        add(style("Footer", "footer", nxt="BodyText", quick=False,
+                  ppr=para(after=0, tabs=tabs),
+                  rpr=font(t.sans, EDITORIAL_HDR_SIZE, t.muted)))
+    else:
+        add(style("Header", "header", nxt="BodyText", quick=False,
+                  ppr=para(after=0, tabs=tabs,
+                           borders=border("bottom", t.accent, sz=12, space=4)),
+                  rpr=font(t.sans, t.body_size - 5, t.muted, track=14)))
+        add(style("Footer", "footer", nxt="BodyText", quick=False,
+                  ppr=para(after=0, tabs=tabs,
+                           borders=border("top", t.accent, sz=12, space=4)),
+                  rpr=font(t.sans, t.body_size - 5, t.muted, track=14)))
 
-    add(style("Lead", "Lead", based="BodyText", nxt="BodyText", custom=True,
-              ppr=para(before=200, after=200, shade=t.warn_soft, jc=None, hyphenate=False, ind=BAR,
-                       right=PAD, borders=pad(t.warn_soft) +
-                                          border("left", t.warn, sz=18, space=8)),
-              rpr=font(t.sans, t.body_size, t.ink, bold=True)))
-    add(style("Note", "Note", based="BodyText", nxt="BodyText", custom=True,
-              ppr=para(before=200, after=200, shade=t.soft, jc=None, hyphenate=False, ind=BAR,
-                       right=PAD, borders=pad(t.soft) + border("left", t.accent, sz=18, space=8)),
-              rpr=font(t.sans, t.body_size - 1, t.ink)))
-    add(style("Caution", "Caution", based="Note", nxt="BodyText", custom=True,
-              ppr=para(before=200, after=200, shade=t.warn_soft, jc=None, hyphenate=False, ind=BAR,
-                       right=PAD,
-                       borders=pad(t.warn_soft) + border("left", t.warn, sz=18, space=8))))
+    if t.callout_kind == "frame":
+        frame_note = "".join(border(e, t.rule, sz=6, space=8) for e in EDGES[:4])
+        frame_lead = (border("top", t.accent, sz=12, space=8) +
+                      "".join(border(e, t.accent, sz=6, space=8) for e in EDGES[1:4]))
+        frame_warn = (border("top", t.warn, sz=12, space=8) +
+                      "".join(border(e, t.warn, sz=6, space=8) for e in EDGES[1:4]))
+        add(style("Lead", "Lead", based="BodyText", nxt="BodyText", custom=True,
+                  ppr=para(before=180, after=180, shade=t.soft, jc=None, hyphenate=False,
+                           ind=FRAME, right=FRAME, first_line=no_ind, borders=frame_lead),
+                  rpr=font(t.sans, t.body_size, t.ink, bold=True)))
+        add(style("Note", "Note", based="BodyText", nxt="BodyText", custom=True,
+                  ppr=para(before=180, after=180, jc=None, hyphenate=False,
+                           ind=FRAME, right=FRAME, first_line=no_ind, borders=frame_note),
+                  rpr=font(t.sans, t.body_size - 1, t.ink)))
+        add(style("Caution", "Caution", based="Note", nxt="BodyText", custom=True,
+                  ppr=para(before=180, after=180, shade=t.warn_soft, jc=None,
+                           hyphenate=False, ind=FRAME, right=FRAME, first_line=no_ind,
+                           borders=frame_warn)))
+    else:
+        add(style("Lead", "Lead", based="BodyText", nxt="BodyText", custom=True,
+                  ppr=para(before=200, after=200, shade=t.warn_soft, jc=None,
+                           hyphenate=False, ind=BAR, right=PAD, first_line=no_ind,
+                           borders=pad(t.warn_soft) +
+                                   border("left", t.warn, sz=18, space=8)),
+                  rpr=font(t.sans, t.body_size, t.ink, bold=True)))
+        add(style("Note", "Note", based="BodyText", nxt="BodyText", custom=True,
+                  ppr=para(before=200, after=200, shade=t.soft, jc=None, hyphenate=False,
+                           ind=BAR, right=PAD, first_line=no_ind,
+                           borders=pad(t.soft) + border("left", t.accent, sz=18, space=8)),
+                  rpr=font(t.sans, t.body_size - 1, t.ink)))
+        add(style("Caution", "Caution", based="Note", nxt="BodyText", custom=True,
+                  ppr=para(before=200, after=200, shade=t.warn_soft, jc=None,
+                           hyphenate=False, ind=BAR, right=PAD, first_line=no_ind,
+                           borders=pad(t.warn_soft) +
+                                   border("left", t.warn, sz=18, space=8))))
     add(style("SourceNote", "Source Note", based="BodyText", nxt="BodyText", custom=True,
-              ppr=para(before=0, after=160, jc=None),
+              ppr=para(before=0, after=160, jc=None, first_line=no_ind),
               rpr=font(t.sans, t.body_size - 4, t.muted)))
 
     if t.numbered:
@@ -480,28 +574,36 @@ LIST_DEF_NUM = 42          # carries the levels, owned by the numbering style
 HEADING_NUM = 45           # what the heading styles reference
 NUMBERED_LEVELS = 3        # deeper numbers, such as 1.1.1.1.1, read as noise
 NUMBER_HANG = int(1.5 * CM)
+EDITORIAL_NUM_HANG = int(0.95 * CM)
+EDITORIAL_NUM_SIZE = 34    # 17 pt pine-green regular lining numeral beside 11.5 pt bold H1
 
 def number_stop(t, level):
     """Where heading text starts after its number. With a hanging indent, one position
     for every level keeps the text of all headings on one edge."""
+    if t.number_kind == "editorial":
+        return EDITORIAL_NUM_HANG
     return NUMBER_HANG if t.number_hang else int((0.7 + 0.35 * level) * CM)
 
 def heading_numbering(t):
     """Multilevel list bound to the numbered heading levels, in Word's own linked-style
     form."""
     lv = []
-    for i in range(NUMBERED_LEVELS):
+    for i in range(t.numbered_levels):
         fmt = ".".join(f"%{n + 1}" for n in range(i + 1))
-        hang = NUMBER_HANG if t.number_hang else 0
+        num_fmt = "decimalZero" if t.number_kind == "editorial" else "decimal"
+        hang = (EDITORIAL_NUM_HANG if t.number_kind == "editorial"
+                else (NUMBER_HANG if t.number_hang else 0))
         shift = PAD if t.heads[i].shade else 0
         suff = "tab" if t.number_hang else "space"
         ind = (f'<w:pPr><w:ind w:left="{hang}" w:hanging="{hang - shift}"/></w:pPr>'
                if hang else "")
+        lvl_rpr = (f'<w:rPr>{font(t.display, EDITORIAL_NUM_SIZE, t.accent, unbold=True)}'
+                   "</w:rPr>" if t.number_kind == "editorial" else "")
         lv.append(f'<w:lvl w:ilvl="{i}" w:tentative="0"><w:start w:val="1"/>'
-                  f'<w:numFmt w:val="decimal"/><w:pStyle w:val="Heading{i + 1}"/>'
+                  f'<w:numFmt w:val="{num_fmt}"/><w:pStyle w:val="Heading{i + 1}"/>'
                   f'<w:suff w:val="{suff}"/><w:lvlText w:val="{fmt}"/>'
-                  f'<w:lvlJc w:val="left"/>{ind}</w:lvl>')
-    for i in range(NUMBERED_LEVELS, 9):
+                  f'<w:lvlJc w:val="left"/>{ind}{lvl_rpr}</w:lvl>')
+    for i in range(t.numbered_levels, 9):
         lv.append(f'<w:lvl w:ilvl="{i}" w:tentative="0"><w:start w:val="1"/>'
                   '<w:numFmt w:val="none"/><w:lvlText w:val=""/>'
                   '<w:lvlJc w:val="left"/></w:lvl>')
@@ -551,32 +653,50 @@ def list_numbering():
 
 # ---------------------------------------------------------------- header, foot, page
 def hdr_ftr_xml(tag, parts):
-    """One line of left, centre and right parts, each (text, field code, field result)."""
+    """One line of left, centre and right parts, each (text, field code, field result)
+    or (text, field code, field result, rpr)."""
     runs = []
-    for i, (text, field_code, result) in enumerate(parts):
+    for i, part in enumerate(parts):
+        text, field_code, result = part[:3]
+        rpr = f"<w:rPr>{part[3]}</w:rPr>" if len(part) > 3 and part[3] else ""
         if i:
             runs.append("<w:r><w:tab/></w:r>")
         if text:
-            runs.append(f'<w:r><w:t xml:space="preserve">{esc(text)}</w:t></w:r>')
+            runs.append(f'<w:r>{rpr}<w:t xml:space="preserve">{esc(text)}</w:t></w:r>')
         if field_code:
-            runs.append('<w:r><w:fldChar w:fldCharType="begin"/></w:r>'
-                        f'<w:r><w:instrText xml:space="preserve">{esc(field_code)}</w:instrText></w:r>'
-                        '<w:r><w:fldChar w:fldCharType="separate"/></w:r>'
-                        f'<w:r><w:t xml:space="preserve">{esc(result)}</w:t></w:r>'
-                        '<w:r><w:fldChar w:fldCharType="end"/></w:r>')
+            # Put rPr on field control and instruction runs too so recalculated fields
+            # keep their styling in both Word and LibreOffice.
+            runs.append(f'<w:r>{rpr}<w:fldChar w:fldCharType="begin"/></w:r>'
+                        f'<w:r>{rpr}<w:instrText xml:space="preserve">{esc(field_code)}</w:instrText></w:r>'
+                        f'<w:r>{rpr}<w:fldChar w:fldCharType="separate"/></w:r>'
+                        f'<w:r>{rpr}<w:t xml:space="preserve">{esc(result)}</w:t></w:r>'
+                        f'<w:r>{rpr}<w:fldChar w:fldCharType="end"/></w:r>')
     sid = "Header" if tag == "hdr" else "Footer"
     return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:{tag} {W} {R}>'
             f'<w:p><w:pPr><w:pStyle w:val="{sid}"/></w:pPr>{"".join(runs)}</w:p></w:{tag}>')
 
 def sect_pr(t):
+    hdr_refs = '<w:headerReference r:id="rIdHeader" w:type="default"/>'
+    if t.header_kind == "editorial":
+        hdr_refs += '<w:headerReference r:id="rIdHeaderFirst" w:type="first"/>'
+        ftr_refs = ""
+        title_pg = "<w:titlePg/>"
+    else:
+        ftr_refs = '<w:footerReference r:id="rIdFooter" w:type="default"/>'
+        title_pg = ""
+    if t.cols > 1:
+        sep = ' w:sep="1"' if t.col_sep else ""
+        cols_xml = f'<w:cols w:num="{t.cols}" w:space="{t.col_space}"{sep}/>'
+    else:
+        cols_xml = '<w:cols w:space="708"/>'
+    hdr_mar = int(0.75 * CM) if t.margin_y < int(1.8 * CM) else int(1.1 * CM)
     return ('<w:sectPr>'
-            '<w:headerReference r:id="rIdHeader" w:type="default"/>'
-            '<w:footerReference r:id="rIdFooter" w:type="default"/>'
+            f'{hdr_refs}{ftr_refs}'
             '<w:footnotePr><w:numRestart w:val="continuous"/></w:footnotePr>'
             f'<w:pgSz w:w="{PAGE_W}" w:h="{PAGE_H}"/>'
             f'<w:pgMar w:top="{t.margin_y}" w:right="{t.margin_x}" w:bottom="{t.margin_y}" '
-            f'w:left="{t.margin_x}" w:header="{int(1.1 * CM)}" w:footer="{int(1.1 * CM)}" '
-            'w:gutter="0"/><w:cols w:space="708"/><w:docGrid w:linePitch="360"/></w:sectPr>')
+            f'w:left="{t.margin_x}" w:header="{hdr_mar}" w:footer="{hdr_mar}" '
+            f'w:gutter="0"/>{cols_xml}{title_pg}<w:docGrid w:linePitch="360"/></w:sectPr>')
 
 # ---------------------------------------------------------------- specimen body
 def esc(x):
@@ -601,9 +721,9 @@ def toc_line(level, text, page):
     return p(f"TOC{level}", run(text) + "<w:r><w:tab/></w:r>" + run(page))
 
 def specimen_table(t):
-    weights = [17, 15, 15, 17, 14, 18]          # columns share the text width
-    widths = [round(t.text_w * w / sum(weights)) for w in weights]
-    widths[-1] += t.text_w - sum(widths)
+    weights = [16, 16, 17, 16, 16, 19] if t.cols > 1 else [17, 15, 15, 17, 14, 18]
+    widths = [round(t.col_w * w / sum(weights)) for w in weights]
+    widths[-1] += t.col_w - sum(widths)
     rows = [(("Region", "Volume (m)", "Revenue", "Cost per txn", "Change", "Status"), True),
             (("Northern", "412.8", "1,204.5", "0.284", "−8.1%", "Complete"), False),
             (("Eastern", "318.2", "987.1", "0.311", "−5.2%", "In progress"), False),
@@ -643,14 +763,21 @@ def specimen_code():
               ("DESC", "KeywordTok"), (";", None)]]
     return "".join(p("SourceCode", [run(txt, st) for txt, st in line]) for line in lines)
 
-def specimen_equation():
+def specimen_equation(t):
     def mr(x):
         return f"<m:r><m:t>{esc(x)}</m:t></m:r>"
-    frac = ("<m:f><m:fPr><m:ctrlPr/></m:fPr>"
-            f"<m:num>{mr('allocated cost')}</m:num>"
-            f"<m:den>{mr('settled volume × (1 − seasonal factor)')}</m:den></m:f>")
+    if t.cols > 1:
+        frac = ("<m:f><m:fPr><m:ctrlPr/></m:fPr>"
+                f"<m:num>{mr('allocated cost')}</m:num>"
+                f"<m:den>{mr('volume × (1 − γ)')}</m:den></m:f>")
+        lhs = "c = "
+    else:
+        frac = ("<m:f><m:fPr><m:ctrlPr/></m:fPr>"
+                f"<m:num>{mr('allocated cost')}</m:num>"
+                f"<m:den>{mr('settled volume × (1 − seasonal factor)')}</m:den></m:f>")
+        lhs = "cost per transaction = "
     return ('<w:p><w:pPr><w:pStyle w:val="BodyText"/></w:pPr><m:oMathPara><m:oMath>'
-            f"{mr('cost per transaction = ')}{frac}</m:oMath></m:oMathPara></w:p>")
+            f"{mr(lhs)}{frac}</m:oMath></m:oMathPara></w:p>")
 
 def specimen_figure(t):
     """Direct formatting, not a style: an image in a real report must stay unboxed."""
@@ -771,7 +898,7 @@ def specimen_document(t):
     add(p("Heading2", run("Model definition")))
     add(p("FirstParagraph", run("The cost per transaction is the ratio of allocated cost to "
                                 "settled volume, adjusted for the seasonal factor.")))
-    add(specimen_equation())
+    add(specimen_equation(t))
 
     add(p("Heading2", run("Reproduction of the calculation")))
     add(p("FirstParagraph", [run("The extract is produced with the query below. Run it with "
@@ -798,6 +925,26 @@ SPECIMEN_FOOTNOTES = (
     'cent complete at the reporting date. The residual difference is 1.2 million.</w:t>'
     "</w:r></w:p></w:footnote></w:footnotes>")
 
+# PANOSE and family hints for fallback fonts declared in word/fontTable.xml.
+FONT_HINTS = {
+    "Arial": ("020B0604020202020204", "swiss"),
+    "Cambria": ("02040503050406030204", "roman"),
+    "Georgia": ("02040502050405020303", "roman"),
+}
+
+def font_table_entries(fallbacks):
+    """Font declarations with altName so Word picks a defined fallback when a font is missing."""
+    out = []
+    for name, alt in fallbacks.items():
+        panose, family = FONT_HINTS.get(alt, ("00000000000000000000", "auto"))
+        out.append(f'<w:font w:name="{esc(name)}">'
+                   f'<w:altName w:val="{esc(alt)}"/>'
+                   f'<w:panose1 w:val="{panose}"/>'
+                   '<w:charset w:val="00"/>'
+                   f'<w:family w:val="{family}"/>'
+                   '<w:pitch w:val="variable"/></w:font>')
+    return "".join(out)
+
 # ---------------------------------------------------------------- build
 def build(t, base_docx):
     work = Path(tempfile.mkdtemp())
@@ -807,20 +954,51 @@ def build(t, base_docx):
 
     (src / "word/styles.xml").write_text(styles_xml(t), encoding="utf-8")
 
+    if t.font_fallbacks:
+        ft = src / "word/fontTable.xml"
+        ft.write_text(ft.read_text(encoding="utf-8").replace(
+            "</w:fonts>", font_table_entries(t.font_fallbacks) + "</w:fonts>"),
+            encoding="utf-8")
+
     num = (src / "word/numbering.xml").read_text(encoding="utf-8")
     extra = (heading_numbering(t) if t.numbered else "") + list_numbering()
     (src / "word/numbering.xml").write_text(
         num.replace("</w:numbering>", extra + "</w:numbering>"), encoding="utf-8")
 
-    # The head names the report, from its Title paragraph, and carries the
-    # classification once. The foot carries only the page number.
-    (src / "word/header1.xml").write_text(
-        hdr_ftr_xml("hdr", [("", ' STYLEREF "Title" ', "Report title"), ("", None, None),
-                            ("CONFIDENTIAL — INTERNAL USE ONLY", None, None)]),
-        encoding="utf-8")
-    (src / "word/footer1.xml").write_text(
-        hdr_ftr_xml("ftr", [("", None, None), ("", None, None), ("PAGE ", " PAGE ", "1")]),
-        encoding="utf-8")
+    rels_path = src / "word/_rels/document.xml.rels"
+    ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    ct_path = src / "[Content_Types].xml"
+    wml = "application/vnd.openxmlformats-officedocument.wordprocessingml"
+
+    if t.header_kind == "editorial":
+        # Running head carries the italic title on the left and a pine-green page numeral
+        # on the right; page one stays blank via a separate first-page header.
+        pg_rpr = font(t.sans, EDITORIAL_PG_SIZE, t.accent, unitalic=True)
+        (src / "word/header1.xml").write_text(
+            hdr_ftr_xml("hdr", [("", ' STYLEREF "Title" ', "Report title"), ("", None, None),
+                                ("", " PAGE ", "2", pg_rpr)]),
+            encoding="utf-8")
+        (src / "word/header2.xml").write_text(
+            f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:hdr {W} {R}><w:p/></w:hdr>',
+            encoding="utf-8")
+        extra_rels = (f'<Relationship Id="rIdHeader" Type="{ns}/header" Target="header1.xml"/>'
+                      f'<Relationship Id="rIdHeaderFirst" Type="{ns}/header" Target="header2.xml"/>')
+        extra_ct = (f'<Override PartName="/word/header1.xml" ContentType="{wml}.header+xml"/>'
+                    f'<Override PartName="/word/header2.xml" ContentType="{wml}.header+xml"/>')
+    else:
+        # The head names the report, from its Title paragraph, and carries the
+        # classification once. The foot carries only the page number.
+        (src / "word/header1.xml").write_text(
+            hdr_ftr_xml("hdr", [("", ' STYLEREF "Title" ', "Report title"), ("", None, None),
+                                ("CONFIDENTIAL — INTERNAL USE ONLY", None, None)]),
+            encoding="utf-8")
+        (src / "word/footer1.xml").write_text(
+            hdr_ftr_xml("ftr", [("", None, None), ("", None, None), ("PAGE ", " PAGE ", "1")]),
+            encoding="utf-8")
+        extra_rels = (f'<Relationship Id="rIdHeader" Type="{ns}/header" Target="header1.xml"/>'
+                      f'<Relationship Id="rIdFooter" Type="{ns}/footer" Target="footer1.xml"/>')
+        extra_ct = (f'<Override PartName="/word/header1.xml" ContentType="{wml}.header+xml"/>'
+                    f'<Override PartName="/word/footer1.xml" ContentType="{wml}.footer+xml"/>')
 
     if t.justify:
         # Justified lines without hyphenation open wide gaps between words. Pandoc
@@ -830,21 +1008,11 @@ def build(t, base_docx):
         settings.write_text(settings.read_text(encoding="utf-8").replace(
             tab_stop.group(0), tab_stop.group(0) + "<w:autoHyphenation/>"), encoding="utf-8")
 
-    rels_path = src / "word/_rels/document.xml.rels"
-    ns = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
     rels_path.write_text(rels_path.read_text(encoding="utf-8").replace(
-        "</Relationships>",
-        f'<Relationship Id="rIdHeader" Type="{ns}/header" Target="header1.xml"/>'
-        f'<Relationship Id="rIdFooter" Type="{ns}/footer" Target="footer1.xml"/>'
-        "</Relationships>"), encoding="utf-8")
+        "</Relationships>", extra_rels + "</Relationships>"), encoding="utf-8")
 
-    ct_path = src / "[Content_Types].xml"
-    wml = "application/vnd.openxmlformats-officedocument.wordprocessingml"
     ct_path.write_text(ct_path.read_text(encoding="utf-8").replace(
-        "</Types>",
-        f'<Override PartName="/word/header1.xml" ContentType="{wml}.header+xml"/>'
-        f'<Override PartName="/word/footer1.xml" ContentType="{wml}.footer+xml"/>'
-        "</Types>"), encoding="utf-8")
+        "</Types>", extra_ct + "</Types>"), encoding="utf-8")
 
     # The body is a specimen of every style. Pandoc reads styles, numbering, page setup
     # and the running head and foot from here, and discards this content.
@@ -969,6 +1137,43 @@ THEMES.append(
                        "comment": ("72777D", False), "type": (INK, False),
                        "number": (INK, False), "function": (INK, False),
                        "alert": (INK, True)}))
+
+# Two-column editorial essay: Charter throughout, forest green and crisp black ink,
+# vertical column divider, thick-thin title rule, zero-padded green section numbers and
+# framed rule boxes.
+FOLIO_INK, FOLIO_GREEN, FOLIO_DARK = "141414", "245E48", "173E2F"
+THEMES.append(
+    Theme(key="folio", label="F — two-column editorial, forest green and Charter",
+          sans="Charter", mono="Consolas", display="Charter",
+          accent=FOLIO_GREEN, accent_dark=FOLIO_DARK, soft="EFF4F1",
+          warn="8A4F16", warn_soft="FAF4EC",
+          ink=FOLIO_INK, muted="4D5451", rule="181818", hair="C5CDC9",
+          band="E6EFEA", zebra="F6F9F7",
+          body_size=20, body_line=288, body_after=80, justify=True,
+          numbered=True, number_hang=True, title_kind="editorial", table_kind="editorial",
+          code_bg="F6F8F7", code_fg="1C211E",
+          margin_x=int(1.4 * CM), margin_y=int(1.5 * CM), title_size=42,
+          heads=[Head(23, FOLIO_INK, top=12, top_color=FOLIO_INK, before=340, after=120),
+                 Head(21, FOLIO_GREEN, before=280, after=80),
+                 Head(20, FOLIO_INK, before=220, after=60),
+                 Head(20, FOLIO_INK, italic=True, before=180, after=50),
+                 Head(18, "4D5451", caps=True, before=160, after=40),
+                 Head(19, "4D5451", bold=False, italic=True, before=140, after=40)],
+          code_kind="box",
+          code_colors={"keyword": (FOLIO_GREEN, True), "string": ("7A4B1E", False),
+                       "comment": ("6D7773", False), "type": ("1D6A62", False),
+                       "number": ("8A4F16", False), "function": (FOLIO_DARK, False)},
+          cols=2, col_space=int(0.9 * CM), col_sep=True,
+          body_indent=int(0.45 * CM),
+          header_kind="editorial", callout_kind="frame",
+          number_kind="editorial", numbered_levels=1,
+          font_fallbacks={"Charter": "Arial"}))
+
+# Single-column Folio for reports with wide tables, diagrams or code blocks.
+THEMES.append(replace(THEMES[-1], key="folio-single",
+                      label="F — single-column editorial, forest green and Charter",
+                      cols=1, col_sep=False, body_size=21, title_size=48,
+                      margin_x=int(2.2 * CM), margin_y=int(1.9 * CM)))
 
 # Foundry without heading numbers, for anyone whose Word keeps discarding style
 # numbering, or who prefers pandoc's --number-sections.
