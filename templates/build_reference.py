@@ -690,9 +690,13 @@ def sect_pr(t):
     else:
         cols_xml = '<w:cols w:space="708"/>'
     hdr_mar = int(0.75 * CM) if t.margin_y < int(1.8 * CM) else int(1.1 * CM)
+    # Continuous section type is a no-op alone, and lets a Lua filter prepend a
+    # one-column opening section so the two-column body starts on page one.
+    sec_type = '<w:type w:val="continuous"/>' if t.cols > 1 else ""
     return ('<w:sectPr>'
             f'{hdr_refs}{ftr_refs}'
             '<w:footnotePr><w:numRestart w:val="continuous"/></w:footnotePr>'
+            f'{sec_type}'
             f'<w:pgSz w:w="{PAGE_W}" w:h="{PAGE_H}"/>'
             f'<w:pgMar w:top="{t.margin_y}" w:right="{t.margin_x}" w:bottom="{t.margin_y}" '
             f'w:left="{t.margin_x}" w:header="{hdr_mar}" w:footer="{hdr_mar}" '
@@ -1152,7 +1156,7 @@ THEMES.append(
           body_size=20, body_line=288, body_after=80, justify=True,
           numbered=True, number_hang=True, title_kind="editorial", table_kind="editorial",
           code_bg="F6F8F7", code_fg="1C211E",
-          margin_x=int(1.4 * CM), margin_y=int(1.5 * CM), title_size=42,
+          margin_x=int(1.4 * CM), margin_y=int(1.5 * CM), title_size=48,
           heads=[Head(23, FOLIO_INK, top=12, top_color=FOLIO_INK, before=340, after=120),
                  Head(21, FOLIO_GREEN, before=280, after=80),
                  Head(20, FOLIO_INK, before=220, after=60),

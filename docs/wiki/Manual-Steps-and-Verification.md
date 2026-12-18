@@ -9,13 +9,14 @@
 - **List bullets and numbers:** Glyphs come from Pandoc's built-in numbering and cannot be restyled from a reference document.
 - **Equation numbers:** Add a right-aligned tab stop on the equation paragraph in Word (Markdown has no syntax for equation numbers).
 - **Drop caps:** Style D had a drop cap in HTML previews; Pandoc cannot apply drop caps per paragraph, so it is omitted.
-- **Two-column Folio layout:** `folio-reference.docx` sets two columns for the whole document. For a full-width title block above two columns, insert a continuous section break after the title block in Word and set section 1 to one column. For wide figures in two columns, pass an explicit width in Markdown (such as `{width=8.4cm}`).
+- **Two-column Folio layout:** `folio-reference.docx` sets two columns for the whole document. To span the title block, abstract, and any opening paragraphs across the full width before the two-column body, pass `--lua-filter=scripts/folio_hybrid.lua` to Pandoc (it inserts a one-column opening section before the first `#` heading). For wide figures in two columns, pass an explicit width in Markdown (such as `{width=8.4cm}`).
 
 ## Repository layout
 
 ```text
 templates/build_reference.py       builds all eight templates from one script
 scripts/autofit_tables.py          sets converted tables to AutoFit Window
+scripts/folio_hybrid.lua           full-width title/abstract above two columns for Folio
 templates/*-reference.docx         built Pandoc reference documents
 docs/preview/                      rendered preview PNGs
 docs/wiki/                         source pages synced to the GitHub Wiki

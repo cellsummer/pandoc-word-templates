@@ -7,6 +7,15 @@ pandoc report.md --reference-doc=templates/chancery-reference.docx --toc -o repo
 python3 scripts/autofit_tables.py report.docx   # optional: AutoFit Window for tables
 ```
 
+For Style F (`folio`) with a full-width title and abstract above two columns:
+
+```bash
+pandoc report.md \
+  --reference-doc=templates/folio-reference.docx \
+  --lua-filter=scripts/folio_hybrid.lua \
+  -o report.docx
+```
+
 In Word, select all (`Ctrl+A` / `Cmd+A`) and press `F9` to populate the table of contents. Rebuild all templates after editing the script with `python3 templates/build_reference.py`.
 
 ## Templates
@@ -39,7 +48,7 @@ Specimen page one for each style (`foundry-plain` is C unnumbered; `folio-single
 | E — Almanac | F — Folio |
 | :---------: | :-------: |
 | <a href="docs/preview/almanac-page-1.png"><img src="docs/preview/almanac-page-1.png" width="430" alt="Almanac, page one"></a> | <a href="docs/preview/folio-page-1.png"><img src="docs/preview/folio-page-1.png" width="430" alt="Folio, page one"></a> |
-| Formal encyclopedic: monochrome, serif headings over grey rules | Two-column editorial: Charter, vertical divider, green `01` headings, rule boxes |
+| Formal encyclopedic: monochrome, serif headings over grey rules | Hybrid editorial: full-width title/abstract, two-column Charter body, green `01` headings |
 
 ## Documentation
 
