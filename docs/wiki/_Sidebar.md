@@ -1,0 +1,5 @@
+- [Home](Home)
+- [Fonts and Fallbacks](Fonts-and-Fallbacks)
+- [Styles and Custom Blocks](Styles-and-Custom-Blocks)
+- [Heading Numbers and Table Width](Heading-Numbers-and-Table-Width)
+- [Manual Steps and Verification](Manual-Steps-and-Verification)
