@@ -21,7 +21,8 @@ from pathlib import Path
 
 TABLE_WIDTH = '<w:tblW w:w="5000" w:type="pct"/>'
 AUTOFIT = '<w:tblLayout w:type="autofit"/>'
-PARTS = ("word/document.xml", "word/header1.xml", "word/footer1.xml")
+# Only rewrite body tables; headers use fixed-width layout tables.
+PARTS = ("word/document.xml",)
 
 def fit_tables(xml):
     """Rewrite the width and layout of every table in one document part."""

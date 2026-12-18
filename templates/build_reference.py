@@ -499,20 +499,18 @@ def styles_xml(t):
                   ppr=para(before=before, after=40, ind=ind, tabs=dot),
                   rpr=font(t.sans, t.body_size - 1, col)))
 
-    tabs = (f'<w:tab w:val="center" w:pos="{t.text_w // 2}"/>'
-            f'<w:tab w:val="right" w:pos="{t.text_w}"/>')
+    tabs = f'<w:tab w:val="right" w:pos="{t.text_w}"/>'
     if t.header_kind == "editorial":
+        # Bottom rule is drawn by the two-column header table so wrapped titles stay above it.
         add(style("Header", "header", nxt="BodyText", quick=False,
-                  ppr=para(after=0, tabs=tabs,
-                           borders=border("bottom", t.rule, sz=4, space=4)),
+                  ppr=para(after=0, tabs=tabs),
                   rpr=font(t.sans, EDITORIAL_HDR_SIZE, t.ink, italic=True)))
         add(style("Footer", "footer", nxt="BodyText", quick=False,
                   ppr=para(after=0, tabs=tabs),
                   rpr=font(t.sans, EDITORIAL_HDR_SIZE, t.muted)))
     else:
         add(style("Header", "header", nxt="BodyText", quick=False,
-                  ppr=para(after=0, tabs=tabs,
-                           borders=border("bottom", t.accent, sz=12, space=4)),
+                  ppr=para(after=0, tabs=tabs),
                   rpr=font(t.sans, t.body_size - 5, t.muted, track=14)))
         add(style("Footer", "footer", nxt="BodyText", quick=False,
                   ppr=para(after=0, tabs=tabs,
@@ -652,28 +650,62 @@ def list_numbering():
     return dec + bullet
 
 # ---------------------------------------------------------------- header, foot, page
-def hdr_ftr_xml(tag, parts):
-    """One line of left, centre and right parts, each (text, field code, field result)
-    or (text, field code, field result, rpr)."""
+HDR_RIGHT_REPORT = int(7.2 * CM)    # holds tracked classification label on one line
+HDR_RIGHT_EDITORIAL = int(1.2 * CM) # holds page numeral flush right
+HDR_GUTTER = 180                    # gap between wrapped left title and right header cell
+
+def hdr_part_runs(part):
+    """Build runs for one (text, field_code, result[, rpr]) header/footer entry."""
+    text, field_code, result = part[:3]
+    rpr = f"<w:rPr>{part[3]}</w:rPr>" if len(part) > 3 and part[3] else ""
     runs = []
-    for i, part in enumerate(parts):
-        text, field_code, result = part[:3]
-        rpr = f"<w:rPr>{part[3]}</w:rPr>" if len(part) > 3 and part[3] else ""
-        if i:
-            runs.append("<w:r><w:tab/></w:r>")
-        if text:
-            runs.append(f'<w:r>{rpr}<w:t xml:space="preserve">{esc(text)}</w:t></w:r>')
-        if field_code:
-            # Put rPr on field control and instruction runs too so recalculated fields
-            # keep their styling in both Word and LibreOffice.
-            runs.append(f'<w:r>{rpr}<w:fldChar w:fldCharType="begin"/></w:r>'
-                        f'<w:r>{rpr}<w:instrText xml:space="preserve">{esc(field_code)}</w:instrText></w:r>'
-                        f'<w:r>{rpr}<w:fldChar w:fldCharType="separate"/></w:r>'
-                        f'<w:r>{rpr}<w:t xml:space="preserve">{esc(result)}</w:t></w:r>'
-                        f'<w:r>{rpr}<w:fldChar w:fldCharType="end"/></w:r>')
-    sid = "Header" if tag == "hdr" else "Footer"
-    return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:{tag} {W} {R}>'
-            f'<w:p><w:pPr><w:pStyle w:val="{sid}"/></w:pPr>{"".join(runs)}</w:p></w:{tag}>')
+    if text:
+        runs.append(f'<w:r>{rpr}<w:t xml:space="preserve">{esc(text)}</w:t></w:r>')
+    if field_code:
+        # Put rPr on field control and instruction runs too so recalculated fields
+        # keep their styling in both Word and LibreOffice.
+        runs.append(f'<w:r>{rpr}<w:fldChar w:fldCharType="begin"/></w:r>'
+                    f'<w:r>{rpr}<w:instrText xml:space="preserve">{esc(field_code)}</w:instrText></w:r>'
+                    f'<w:r>{rpr}<w:fldChar w:fldCharType="separate"/></w:r>'
+                    f'<w:r>{rpr}<w:t xml:space="preserve">{esc(result)}</w:t></w:r>'
+                    f'<w:r>{rpr}<w:fldChar w:fldCharType="end"/></w:r>')
+    return "".join(runs)
+
+def hdr_table_xml(t, left_part, right_part, right_w, rule_color, rule_sz):
+    """Fixed two-column header table so long titles wrap in column one and never push
+    the right-hand classification or page numeral past the right margin."""
+    left_w = t.text_w - right_w
+    none_bdr = "".join(f'<w:{e} w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+                       for e in EDGES if e != "bottom")
+    bdr = edges(none_bdr + border("bottom", rule_color, sz=rule_sz))
+    tbl_mar = ('<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="0" w:type="dxa"/>'
+               '<w:bottom w:w="80" w:type="dxa"/><w:right w:w="0" w:type="dxa"/>'
+               "</w:tblCellMar>")
+    left_cell = (f'<w:tc><w:tcPr><w:tcW w:w="{left_w}" w:type="dxa"/>'
+                 f'<w:tcMar><w:right w:w="{HDR_GUTTER}" w:type="dxa"/></w:tcMar>'
+                 '<w:vAlign w:val="bottom"/></w:tcPr>'
+                 f'<w:p><w:pPr><w:pStyle w:val="Header"/><w:suppressAutoHyphens/></w:pPr>'
+                 f'{hdr_part_runs(left_part)}</w:p></w:tc>')
+    right_cell = (f'<w:tc><w:tcPr><w:tcW w:w="{right_w}" w:type="dxa"/>'
+                  '<w:vAlign w:val="bottom"/></w:tcPr>'
+                  '<w:p><w:pPr><w:pStyle w:val="Header"/><w:suppressAutoHyphens/>'
+                  '<w:jc w:val="right"/></w:pPr>'
+                  f'{hdr_part_runs(right_part)}</w:p></w:tc>')
+    # OOXML requires a header part to end with a paragraph; collapse it to 1 pt so no
+    # extra gap appears below the rule.
+    tail = ('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>'
+            '<w:rPr><w:sz w:val="2"/><w:szCs w:val="2"/></w:rPr></w:pPr></w:p>')
+    return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:hdr {W} {R}>'
+            f'<w:tbl><w:tblPr><w:tblW w:w="{t.text_w}" w:type="dxa"/>'
+            f'<w:tblBorders>{bdr}</w:tblBorders><w:tblLayout w:type="fixed"/>{tbl_mar}</w:tblPr>'
+            f'<w:tblGrid><w:gridCol w:w="{left_w}"/><w:gridCol w:w="{right_w}"/></w:tblGrid>'
+            f'<w:tr>{left_cell}{right_cell}</w:tr></w:tbl>{tail}</w:hdr>')
+
+def ftr_xml(right_part):
+    """Single-line right-aligned footer."""
+    return (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:ftr {W} {R}>'
+            '<w:p><w:pPr><w:pStyle w:val="Footer"/><w:jc w:val="right"/></w:pPr>'
+            f'{hdr_part_runs(right_part)}</w:p></w:ftr>')
 
 def sect_pr(t):
     hdr_refs = '<w:headerReference r:id="rIdHeader" w:type="default"/>'
@@ -979,8 +1011,9 @@ def build(t, base_docx):
         # on the right; page one stays blank via a separate first-page header.
         pg_rpr = font(t.sans, EDITORIAL_PG_SIZE, t.accent, unitalic=True)
         (src / "word/header1.xml").write_text(
-            hdr_ftr_xml("hdr", [("", ' STYLEREF "Title" ', "Report title"), ("", None, None),
-                                ("", " PAGE ", "2", pg_rpr)]),
+            hdr_table_xml(t, ("", ' STYLEREF "Title" ', "Report title"),
+                          ("", " PAGE ", "2", pg_rpr),
+                          HDR_RIGHT_EDITORIAL, t.rule, 4),
             encoding="utf-8")
         (src / "word/header2.xml").write_text(
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<w:hdr {W} {R}><w:p/></w:hdr>',
@@ -993,11 +1026,12 @@ def build(t, base_docx):
         # The head names the report, from its Title paragraph, and carries the
         # classification once. The foot carries only the page number.
         (src / "word/header1.xml").write_text(
-            hdr_ftr_xml("hdr", [("", ' STYLEREF "Title" ', "Report title"), ("", None, None),
-                                ("CONFIDENTIAL — INTERNAL USE ONLY", None, None)]),
+            hdr_table_xml(t, ("", ' STYLEREF "Title" ', "Report title"),
+                          ("CONFIDENTIAL — INTERNAL USE ONLY", None, None),
+                          HDR_RIGHT_REPORT, t.accent, 12),
             encoding="utf-8")
         (src / "word/footer1.xml").write_text(
-            hdr_ftr_xml("ftr", [("", None, None), ("", None, None), ("PAGE ", " PAGE ", "1")]),
+            ftr_xml(("PAGE ", " PAGE ", "1")),
             encoding="utf-8")
         extra_rels = (f'<Relationship Id="rIdHeader" Type="{ns}/header" Target="header1.xml"/>'
                       f'<Relationship Id="rIdFooter" Type="{ns}/footer" Target="footer1.xml"/>')
